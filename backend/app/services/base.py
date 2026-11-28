@@ -77,8 +77,17 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        """执行动作：幂等检查 -> 前置校验 -> 状态变更 -> 跨模块联动。"""
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        params: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """执行动作：幂等检查 -> 前置校验 -> 状态变更 -> 跨模块联动。
+
+        params 供需要额外参数的参数化动作使用，基础状态流转忽略它。
+        """
+        params = dict(params or {})
         # 幂等检查
         if store.check_idempotent(self.MODULE, entry_id, action):
             entry = store.find(self.MODULE, entry_id)

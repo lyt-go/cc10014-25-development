@@ -69,6 +69,44 @@ npm run dev
 | 变更签证 | `change_order` | 变更签证单 | 变更事项、变更原因、影响工序 |
 | 竣工总结 | `completion_summary` | 竣工报告 | 修缮项目、开工日期、竣工日期 |
 
+## 竣工备案缺件 / 补件工作台
+
+竣工总结原来只有报告自身的状态流转，档案员看不到「这份报告还差哪些附件」。
+现在备案以**报告要求的附件是否齐全**为准，并配套一个按报告查缺件、发起补件的工作台。
+
+- 前端：`/completion-filing`（侧栏「备案缺件工作台」，或在竣工总结页点「备案缺件工作台」）。
+- 后端：`app/services/filing.py` 承载附件要求、补件单、备案回执三张内部工作表，
+  `app/routers/completion_filing.py` 提供固定路径接口。
+
+### 规则
+
+- 报告要求的附件：验收报告（按报告 `关联验收` 逐份）、施工日志、竣工图，共三份必备附件。
+- **只按锚点核销**：每份附件要求带 `来源模块:来源记录` 锚点（如 `completion_summary:2:竣工图`、
+  `acceptance_record:1`）。档案归档入库时只核销锚点匹配的那一条缺件，同名的另一期报告
+  不会互相顶替；一份档案只核销一条缺件。
+- **转交不改单**：待补件可转交给其他档案员；转交后重复提交已归档附件，只核销原来那条缺件。
+- **备案回执是快照**：`执行备案` 取一次附件要求快照生成 `BA-xxxx` 回执，记录本次核对了哪些
+  档案、哪些还需要补。备案在途遇到迟到附件时，回执保持快照口径，入库结果只同步到报告的
+  「备案待办」；未被本次备案采纳的补件单仍留在补件列表，档案员可以继续完成。
+- 附件齐全时报告转为 `已备案`；缺件时转为 `待补充` 并自动签发补件单。
+
+### 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/completion-filing/shortages/{report_id}` | 按报告查缺件（工作台数据） |
+| GET | `/api/completion-filing/receipts/{report_id}` | 备案回执（含核对档案、缺件） |
+| GET | `/api/completion-filing/supplements?report_id=&status=&archive_staff=` | 补件列表 |
+| POST | `/api/completion-filing/supplements/{ticket_no}/transfer` | 转交补件单 |
+| POST | `/api/completion-filing/supplements/{ticket_no}/submit` | 提交补件（归档入库） |
+| POST | `/api/completion_summary/{id}/actions` | `执行备案` / `发起补件` / `转交补件` |
+
+### 示例数据
+
+竣工报告 `#2` 的三份必备附件里，验收报告与施工日志已入库（档案 `#4`、`#5`），
+竣工图未入库。测试 `tests/test_completion_filing.py` 用它模拟「提交第三份与执行备案相遇」：
+先并发提交竣工图与执行备案，再检查备案回执与补件列表里第三份的去向。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。

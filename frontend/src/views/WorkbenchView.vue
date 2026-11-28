@@ -9,6 +9,15 @@
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
+        <button
+          v-if="meta.key === 'completion_summary'"
+          class="btn"
+          data-testid="open-filing-workbench"
+          type="button"
+          @click="openFilingWorkbench"
+        >
+          备案缺件工作台
+        </button>
         <button class="btn" data-testid="export" type="button" @click="exportRows">
           导出{{ meta.name }}清单
         </button>
@@ -100,6 +109,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   createEntry,
   downloadEntries,
@@ -110,6 +120,7 @@ import {
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
+const router = useRouter()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
@@ -142,6 +153,14 @@ function openCreate() {
   createValues.value = Object.fromEntries(meta.fields.map((f) => [f, '']))
   errorMessage.value = ''
   showCreate.value = true
+}
+
+function openFilingWorkbench() {
+  const first = rows.value[0]
+  void router.push({
+    path: '/completion-filing',
+    query: first ? { report_id: String(first.id) } : {},
+  })
 }
 
 async function submitCreate() {

@@ -14,6 +14,9 @@ from app.seed import SEED_ROWS
 class Store:
     _lock = threading.RLock()
 
+    # 备案缺件链路使用的工作表，仅由备案/补件接口维护，不作为通用业务模块展示。
+    INTERNAL_MODULES = {"filing_requirement", "supplement_ticket", "filing_receipt"}
+
     def __init__(self) -> None:
         self._tables: dict[str, list[dict[str, Any]]] = {
             name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
@@ -22,10 +25,25 @@ class Store:
         self._idempotent_log: dict[tuple, float] = {}
         # 跨模块锁：{resource_key: thread_id}  用于并发场景 tolerance
         self._resource_locks: dict[str, int] = {}
+        # 跨模块锁重入计数：{resource_key: depth}
+        self._resource_depth: dict[str, int] = {}
+        # 递增序列：入库批次、备案序号等，保证同一仓库内单调递增。
+        self._sequences: dict[str, int] = {}
 
     # ── 基础访问 ──
     def module_names(self) -> list[str]:
+        return sorted(name for name in self._tables if name not in self.INTERNAL_MODULES)
+
+    def table_names(self) -> list[str]:
+        """返回全部物理表名（含内部备案工作表），供测试与诊断使用。"""
         return sorted(self._tables)
+
+    def next_sequence(self, name: str) -> int:
+        """返回指定序列的下一个值；用于入库批次、备案序号等。"""
+        with self._lock:
+            value = int(self._sequences.get(name, 0)) + 1
+            self._sequences[name] = value
+            return value
 
     def rows(self, module: str) -> list[dict[str, Any]]:
         return self._tables.setdefault(module, [])
@@ -79,9 +97,17 @@ class Store:
 
     # ── 并发保护 ──
     def acquire_resource(self, resource_key: str, wait_timeout: float = 5.0) -> bool:
-        """获取资源锁，用于并发操作保护。"""
+        """获取资源锁，用于并发操作保护。
+
+        同一线程重复获取同一资源时按重入计数处理，避免「备案 → 补件 →
+        档案入库」在同一线程里嵌套时自锁。
+        """
+        me = threading.get_ident()
         deadline = time.time() + wait_timeout
         with self._lock:
+            if self._resource_locks.get(resource_key) == me:
+                self._resource_depth[resource_key] = self._resource_depth.get(resource_key, 1) + 1
+                return True
             while self._resource_locks.get(resource_key) is not None:
                 remaining = deadline - time.time()
                 if remaining <= 0:
@@ -89,12 +115,21 @@ class Store:
                 self._lock.release()
                 time.sleep(0.05)
                 self._lock.acquire()
-            self._resource_locks[resource_key] = threading.get_ident()
+            self._resource_locks[resource_key] = me
+            self._resource_depth[resource_key] = 1
             return True
 
     def release_resource(self, resource_key: str) -> None:
-        """释放资源锁。"""
+        """释放资源锁；重入的只有最外层释放才真正解锁。"""
+        me = threading.get_ident()
         with self._lock:
+            if self._resource_locks.get(resource_key) != me:
+                return
+            depth = self._resource_depth.get(resource_key, 1) - 1
+            if depth > 0:
+                self._resource_depth[resource_key] = depth
+                return
+            self._resource_depth.pop(resource_key, None)
             self._resource_locks.pop(resource_key, None)
 
     # ── 跨模块原子更新 ──
